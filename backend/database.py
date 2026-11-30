@@ -128,17 +128,26 @@ class Database:
         except Exception:
             pass
 
-        # Restore persistent trade history from backup JSON if database is empty
+        # Restore and ensure persistent trade history is permanently preserved
         try:
-            cur.execute("SELECT COUNT(*) FROM trade_history")
-            r_th = cur.fetchone()
-            th_count = r_th[0] if not isinstance(r_th, dict) else list(r_th.values())[0]
-            backup_file = os.path.join(os.path.dirname(__file__), "trades_history.json")
-            if th_count == 0 and os.path.exists(backup_file):
-                with open(backup_file, "r", encoding="utf-8") as f:
-                    backed_trades = json.load(f)
-                cum_pnl = 0.0
-                for tr in backed_trades:
+            backup_files = [
+                os.path.join(os.path.dirname(__file__), "trades_history.json"),
+                os.path.join(os.path.dirname(__file__), "trades_history_archive.json")
+            ]
+            backed_trades_dict = {}
+            for bf in backup_files:
+                if os.path.exists(bf):
+                    try:
+                        with open(bf, "r", encoding="utf-8") as f:
+                            t_list = json.load(f)
+                            for t in t_list:
+                                if t.get('id'):
+                                    backed_trades_dict[t['id']] = t
+                    except Exception as e_bf:
+                        print(f"[DB] Error loading backup file {bf}: {e_bf}")
+
+            if backed_trades_dict:
+                for tr in backed_trades_dict.values():
                     sql_ins = """
                         INSERT OR IGNORE INTO trade_history (id, symbol, direction, entry_price, exit_price, quantity, margin_used, entry_time, exit_time, exit_reason, realized_pnl, realized_r, charges, trade_date, created_at)
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -153,13 +162,14 @@ class Database:
                         tr['exit_reason'], tr['realized_pnl'], tr['realized_r'], tr.get('charges', 0.0),
                         tr.get('trade_date', now_ist_date_str()), tr.get('created_at', now_ist_datetime_str())
                     ))
-                    cum_pnl += tr['realized_pnl']
-                
-                # Update settings capital reflecting restored trades
-                if cum_pnl != 0.0:
-                    new_cap = round(100000.0 + cum_pnl, 2)
-                    cur.execute("UPDATE settings SET capital = ? WHERE id = 1" if not self.is_postgres else "UPDATE settings SET capital = %s WHERE id = 1", (new_cap,))
-                print(f"[DB] Restored {len(backed_trades)} past trades from persistent backup JSON.")
+
+            # Recalculate cumulative PnL from all trades to keep capital strictly synced
+            cur.execute("SELECT COALESCE(SUM(realized_pnl), 0.0) FROM trade_history")
+            sum_row = cur.fetchone()
+            total_realized_pnl = sum_row[0] if not isinstance(sum_row, dict) else list(sum_row.values())[0]
+            expected_capital = round(100000.0 + float(total_realized_pnl), 2)
+            cur.execute("UPDATE settings SET capital = ? WHERE id = 1" if not self.is_postgres else "UPDATE settings SET capital = %s WHERE id = 1", (expected_capital,))
+            print(f"[DB] Verified persistent trade history: {len(backed_trades_dict)} master records ensured. Capital benchmarked to ₹{expected_capital:,.2f}.")
         except Exception as ex:
             print(f"[DB] Error restoring trades backup: {ex}")
 
@@ -382,19 +392,22 @@ class Database:
         conn.commit()
         conn.close()
 
-        # Also sync to persistent backup file so it survives container restarts/rebuilds
+        # Also sync to persistent backup files so it survives container restarts/rebuilds
         try:
-            backup_file = os.path.join(os.path.dirname(__file__), "trades_history.json")
-            trades_list = []
-            if os.path.exists(backup_file):
-                with open(backup_file, "r", encoding="utf-8") as f:
-                    trades_list = json.load(f)
-            if not any(t.get('id') == trade['id'] for t in trades_list):
-                trades_list.append(trade)
-                with open(backup_file, "w", encoding="utf-8") as f:
-                    json.dump(trades_list, f, indent=2)
+            for bf in [
+                os.path.join(os.path.dirname(__file__), "trades_history.json"),
+                os.path.join(os.path.dirname(__file__), "trades_history_archive.json")
+            ]:
+                trades_list = []
+                if os.path.exists(bf):
+                    with open(bf, "r", encoding="utf-8") as f:
+                        trades_list = json.load(f)
+                if not any(t.get('id') == trade['id'] for t in trades_list):
+                    trades_list.append(trade)
+                    with open(bf, "w", encoding="utf-8") as f:
+                        json.dump(trades_list, f, indent=2)
         except Exception as ex:
-            print(f"[DB] Error syncing trade to backup JSON: {ex}")
+            print(f"[DB] Error syncing trade to backup JSON files: {ex}")
 
     def update_position_sl(self, pos_id: str, new_sl: float):
         """Updates stop loss price of an active position (e.g. Breakeven lock or Trailing stop)."""
@@ -406,41 +419,38 @@ class Database:
         conn.close()
 
     def reset_database(self):
-        """Danger Zone: Clears all positions & trade history, resets balance to default ₹1,00,000"""
+        """Safely clears open positions while PERMANENTLY PRESERVING complete historical trade ledger."""
         conn = self.get_connection()
         cur = conn.cursor()
+        # Only clear active open positions - NEVER delete trade history!
         cur.execute("DELETE FROM positions")
-        cur.execute("DELETE FROM trade_history")
+
+        # Recalculate capital based on preserved historical trades
+        cur.execute("SELECT COALESCE(SUM(realized_pnl), 0.0) FROM trade_history")
+        sum_row = cur.fetchone()
+        total_pnl = sum_row[0] if not isinstance(sum_row, dict) else list(sum_row.values())[0]
+        net_capital = round(100000.0 + float(total_pnl), 2)
+
         now_str = now_ist_datetime_str()
         sql = """
             UPDATE settings SET
-                capital = 100000.0,
-                risk_per_trade = 2500.0,
+                capital = ?,
                 target_rr = 4.0,
                 max_open_positions = 1,
                 updated_at = ?
             WHERE id = 1
         """ if not self.is_postgres else """
             UPDATE settings SET
-                capital = 100000.0,
-                risk_per_trade = 2500.0,
+                capital = %s,
                 target_rr = 4.0,
                 max_open_positions = 1,
                 updated_at = %s
             WHERE id = 1
         """
-        cur.execute(sql, (now_str,))
+        cur.execute(sql, (net_capital, now_str))
         conn.commit()
         conn.close()
 
-        try:
-            backup_file = os.path.join(os.path.dirname(__file__), "trades_history.json")
-            if os.path.exists(backup_file):
-                with open(backup_file, "w", encoding="utf-8") as f:
-                    json.dump([], f, indent=2)
-        except Exception:
-            pass
-
-        print("[DB] Danger Zone: Factory Reset executed successfully. Account restored to ₹1,00,000.")
+        print(f"[DB] Reset executed: Active positions cleared. Historical trade ledger 100% PRESERVED. Net capital: ₹{net_capital:,.2f}.")
 
 db = Database()

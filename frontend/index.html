@@ -963,10 +963,10 @@ Fast 1-tap Android install with offline caching and zero lag.
 <span class="text-xs font-bold">DANGER ZONE</span>
 </div>
 <p class="text-[10px] text-slate-400 font-mono leading-relaxed">
-Clears local cache, orders, and resets capital to ₹1,00,000.
+Clears active positions and resets cache. Historical trade ledger remains permanently preserved.
 </p>
-<button class="w-full py-2.5 rounded-xl bg-roseBear/20 text-roseBear border border-roseBear/30 font-mono text-xs font-bold hover:bg-roseBear/30 active:scale-98 transition-all" onclick="openFactoryResetModal()">
-FACTORY RESET ENGINE
+<button class="w-full py-2.5 rounded-xl bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 font-mono text-xs font-bold hover:bg-cyan-500/30 active:scale-98 transition-all" onclick="openFactoryResetModal()">
+RESET ACTIVE POSITIONS
 </button>
 </div>
 </div>
@@ -1879,6 +1879,21 @@ Trigger Condition:
       ]
     };
 
+    // Permanently preserve and hydrate audited historical ledger from local storage
+    try {
+      const savedLedger = localStorage.getItem('indian_stock_bot_ledger_v1');
+      if (savedLedger) {
+        const parsed = JSON.parse(savedLedger);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          userState.ledger = parsed;
+        }
+      } else {
+        localStorage.setItem('indian_stock_bot_ledger_v1', JSON.stringify(userState.ledger));
+      }
+    } catch(e) {
+      console.warn("Storage ledger init error:", e);
+    }
+
     let activeChartSymbol = "RELIANCE";
     let pendingAction = null;
     let currentCandles = [];
@@ -2369,6 +2384,9 @@ Trigger Condition:
               };
             })
           }));
+          try {
+            localStorage.setItem('indian_stock_bot_ledger_v1', JSON.stringify(userState.ledger));
+          } catch(e) {}
           renderLedger();
           recalculateMarginsAndPnl();
         }
@@ -2842,22 +2860,17 @@ Trigger Condition:
       if (pendingAction.type === 'FACTORY_RESET') {
         fetch(`${BACKEND_URL}/api/reset`, { method: 'POST' }).catch(e => console.log(e));
         userState.positions = [];
-        userState.ledger = [];
-        userState.capital = 100000;
-        userState.availableMargin = 100000;
+        // PERMANENT TRADE HISTORY PRESERVATION: Never wipe userState.ledger!
         userState.usedMargin = 0;
         userState.netDayPnl = 0;
         userState.netDayR = 0;
-        userState.riskPerTrade = 6210;
-        if (document.getElementById('settingCapital')) document.getElementById('settingCapital').value = '1,00,000';
-        if (document.getElementById('settingRisk')) document.getElementById('settingRisk').value = '90% (₹90,000 / 4.5x)';
         
-        dispatchTelegramAlert("⚠️ *FACTORY RESET COMPLETED*\n\nAccount balance reset to ₹1,00,000. All positions and trade history wiped.");
+        dispatchTelegramAlert("⚠️ *SYSTEM REFRESH COMPLETED*\n\nActive positions cleared. Trade history permanently preserved.");
         closeActionModal();
         renderPositions();
         renderLedger();
         recalculateMarginsAndPnl();
-        showToast("⚠️ ENGINE FACTORY RESET COMPLETED • Capital Restored to ₹1,00,000");
+        showToast("⚠️ ENGINE REFRESH COMPLETED • Trade History Preserved");
         return;
       }
 
@@ -4176,11 +4189,11 @@ Trigger Condition:
 
     function openFactoryResetModal() {
       pendingAction = { type: 'FACTORY_RESET' };
-      document.getElementById('actionModalIcon').innerHTML = '<i data-lucide="alert-triangle" class="w-6 h-6 text-roseBear"></i>';
-      document.getElementById('actionModalTitle').innerText = "FACTORY RESET APPLICATION?";
-      document.getElementById('actionModalDesc').innerText = "Reset capital to ₹1,00,000, clear active positions, and wipe trade logs to start fresh with 0 trades?";
-      document.getElementById('actionModalConfirmBtn').className = "py-2.5 rounded-xl bg-roseBear text-white font-bold active:scale-95 transition-all";
-      document.getElementById('actionModalConfirmBtn').innerText = "FACTORY RESET";
+      document.getElementById('actionModalIcon').innerHTML = '<i data-lucide="refresh-cw" class="w-6 h-6 text-cyan-400"></i>';
+      document.getElementById('actionModalTitle').innerText = "RESET ACTIVE POSITIONS?";
+      document.getElementById('actionModalDesc').innerText = "Clear open positions and cache. Historical audited trade logs and balance are permanently preserved.";
+      document.getElementById('actionModalConfirmBtn').className = "py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-black font-bold active:scale-95 transition-all";
+      document.getElementById('actionModalConfirmBtn').innerText = "CONFIRM RESET";
       openActionModal();
     }
 

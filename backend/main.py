@@ -29,7 +29,23 @@ except ImportError:
     from backend.telegram_alerts import telegram_service
 
 # Daily 9:00 AM Alert Tracker
+_alert_tracker_file = os.path.join(os.path.dirname(__file__), ".last_morning_alert.txt")
 last_morning_alert_date = None
+if os.path.exists(_alert_tracker_file):
+    try:
+        with open(_alert_tracker_file, "r", encoding="utf-8") as _f:
+            last_morning_alert_date = _f.read().strip()
+    except Exception:
+        last_morning_alert_date = None
+
+def mark_morning_alert_sent(date_str: str):
+    global last_morning_alert_date
+    last_morning_alert_date = date_str
+    try:
+        with open(_alert_tracker_file, "w", encoding="utf-8") as _f:
+            _f.write(date_str)
+    except Exception as ex:
+        print(f"[Telegram] Error saving alert tracker: {ex}")
 
 async def background_market_scanner():
     global last_morning_alert_date
@@ -55,7 +71,7 @@ async def background_market_scanner():
                             f"• Live execution resumes on the next trading session at 09:15 AM IST."
                         )
                         telegram_service.send_message(text)
-                        last_morning_alert_date = today_date
+                        mark_morning_alert_sent(today_date)
                         print(f"[Telegram] Holiday alert delivered for {holiday} ({today_date}).")
                     except Exception as ex:
                         print(f"[Telegram] Error sending holiday alert: {ex}")
@@ -64,7 +80,7 @@ async def background_market_scanner():
                         summary = portfolio.get_summary()
                         sent = telegram_service.notify_morning_readiness(summary)
                         if sent:
-                            last_morning_alert_date = today_date
+                            mark_morning_alert_sent(today_date)
                             print(f"[Telegram] 09:00 AM Morning Market Readiness alert delivered for {today_date}.")
                     except Exception as ex:
                         print(f"[Telegram] Error sending 9:00 AM morning readiness alert: {ex}")
