@@ -1269,9 +1269,62 @@ Trigger Condition:
     // Single Classy Theme Locked
     // BACKEND INTEGRATION & STATE ENGINE
     // ==============================================
-    const BACKEND_URL = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
-      ? 'http://localhost:8000'
+    let BACKEND_URL = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+      ? 'http://127.0.0.1:8000'
       : 'https://indian-stock-market-bot-1.onrender.com';
+    let lastBackendResolveAt = 0;
+
+    async function resolveWorkingBackendUrl(force = false) {
+      if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
+        BACKEND_URL = 'http://127.0.0.1:8000';
+        return BACKEND_URL;
+      }
+      const now = Date.now();
+      if (!force && (now - lastBackendResolveAt) < 15000) {
+        return BACKEND_URL;
+      }
+      lastBackendResolveAt = now;
+      const candidates = [
+        'https://indian-stock-market-bot-1.onrender.com',
+        'http://127.0.0.1:8000',
+        'http://localhost:8000'
+      ];
+      for (const url of candidates) {
+        try {
+          const ctrl = new AbortController();
+          const tid = setTimeout(() => ctrl.abort(), 2500);
+          const r = await fetch(`${url}/health`, { signal: ctrl.signal, cache: 'no-store' });
+          clearTimeout(tid);
+          if (r.ok) {
+            BACKEND_URL = url;
+            console.log('[Backend] Connected to:', BACKEND_URL);
+            return BACKEND_URL;
+          }
+        } catch (e) {}
+      }
+      return BACKEND_URL;
+    }
+
+    function deduplicateLedger(ledgerArr) {
+      if (!Array.isArray(ledgerArr)) return [];
+      const seenIds = new Set();
+      const cleanedDays = [];
+      for (const day of ledgerArr) {
+        if (!day || !Array.isArray(day.trades)) continue;
+        const uniqueTrades = [];
+        for (const t of day.trades) {
+          const key = t.id || `${t.symbol}_${t.side}_${t.entry}_${t.exit}_${t.entryTime || t.time}_${day.fullDate || day.date}`;
+          if (!seenIds.has(key)) {
+            seenIds.add(key);
+            uniqueTrades.push(t);
+          }
+        }
+        if (uniqueTrades.length > 0) {
+          cleanedDays.push({ ...day, trades: uniqueTrades });
+        }
+      }
+      return cleanedDays;
+    }
     const TELEGRAM_BOT_TOKEN = '9230981995:AAHm8Pa65hwSHvH1N89qLwWzdEZDXKEVdWc';
     const TELEGRAM_CHAT_ID = '5582938659';
 
@@ -1883,11 +1936,13 @@ Trigger Condition:
     try {
       const savedLedger = localStorage.getItem('indian_stock_bot_ledger_v1');
       if (savedLedger) {
-        const parsed = JSON.parse(savedLedger);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        const parsed = deduplicateLedger(JSON.parse(savedLedger));
+        if (parsed.length > 0) {
           userState.ledger = parsed;
+          localStorage.setItem('indian_stock_bot_ledger_v1', JSON.stringify(userState.ledger));
         }
       } else {
+        userState.ledger = deduplicateLedger(userState.ledger);
         localStorage.setItem('indian_stock_bot_ledger_v1', JSON.stringify(userState.ledger));
       }
     } catch(e) {
@@ -2095,7 +2150,7 @@ Trigger Condition:
     // ==============================================
     // INITIALIZATION & SPLASH
     // ==============================================
-    window.addEventListener('DOMContentLoaded', () => {
+    window.addEventListener('DOMContentLoaded', async () => {
       lucide.createIcons();
       runSplashSequence();
       renderWatchlist();
@@ -2103,6 +2158,7 @@ Trigger Condition:
       renderLedger();
       updateMarketStatusBadge();
       recalculateMarginsAndPnl();
+      await resolveWorkingBackendUrl(true);
       syncWithLiveBackend();
       syncAnalyticsFromBackend();
       setInterval(syncWithLiveBackend, 2000);
@@ -2139,7 +2195,10 @@ Trigger Condition:
     async function syncWithLiveBackend() {
       try {
         const res = await fetch(`${BACKEND_URL}/api/dashboard`, { cache: 'no-store' });
-        if (!res.ok) return;
+        if (!res.ok) {
+          await resolveWorkingBackendUrl();
+          return;
+        }
         const data = await res.json();
 
         // 0. Update Market Status
@@ -2329,6 +2388,7 @@ Trigger Condition:
         recalculateMarginsAndPnl();
       } catch (err) {
         console.log('Live backend sync retry...', err);
+        await resolveWorkingBackendUrl();
       }
     }
 
@@ -2344,7 +2404,7 @@ Trigger Condition:
           if (data.equity_curve) userState.equityCurve = data.equity_curve;
           if (data.governor_stats) userState.governorStats = data.governor_stats;
           const todayIso = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
-          userState.ledger = data.date_groups.map(group => ({
+          userState.ledger = deduplicateLedger(data.date_groups.map(group => ({
             date: group.date === todayIso ? "TODAY" : group.date,
             fullDate: group.date,
             dayPnl: `${group.day_pnl >= 0 ? '+' : ''}₹${group.day_pnl.toFixed(2)} (${group.day_r >= 0 ? '+' : ''}${group.day_r.toFixed(2)}R)`,
@@ -3040,6 +3100,7 @@ Trigger Condition:
       const container = document.getElementById('ledgerContainer');
       if (!container) return;
       container.innerHTML = '';
+      userState.ledger = deduplicateLedger(userState.ledger);
 
       let grandTotalNet = 0;
       let grandTotalCharges = 0;
