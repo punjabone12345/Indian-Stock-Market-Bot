@@ -128,25 +128,37 @@ class Database:
         except Exception:
             pass
 
-        # Restore and ensure persistent trade history is permanently preserved
+        # Clean up any duplicate reconstructed Nov 25 HDFCBANK record if the real trade exists,
+        # and restore persistent trade history from backup JSON ONLY if database is empty
         try:
-            backup_files = [
-                os.path.join(os.path.dirname(__file__), "trades_history.json"),
-                os.path.join(os.path.dirname(__file__), "trades_history_archive.json")
-            ]
-            backed_trades_dict = {}
-            for bf in backup_files:
-                if os.path.exists(bf):
-                    try:
-                        with open(bf, "r", encoding="utf-8") as f:
-                            t_list = json.load(f)
-                            for t in t_list:
-                                if t.get('id'):
-                                    backed_trades_dict[t['id']] = t
-                    except Exception as e_bf:
-                        print(f"[DB] Error loading backup file {bf}: {e_bf}")
+            cur.execute("SELECT COUNT(*) FROM trade_history WHERE symbol = 'HDFCBANK' AND trade_date = '2026-11-25'")
+            r_dup = cur.fetchone()
+            dup_count = r_dup[0] if not isinstance(r_dup, dict) else list(r_dup.values())[0]
+            if dup_count > 1:
+                cur.execute("DELETE FROM trade_history WHERE id = 'pos_1732509615_HDFCBANK'")
+                print("[DB] Removed duplicate reconstructed HDFCBANK record (real trade already present).")
 
-            if backed_trades_dict:
+            cur.execute("SELECT COUNT(*) FROM trade_history")
+            r_th = cur.fetchone()
+            th_count = r_th[0] if not isinstance(r_th, dict) else list(r_th.values())[0]
+
+            if th_count == 0:
+                backup_files = [
+                    os.path.join(os.path.dirname(__file__), "trades_history.json"),
+                    os.path.join(os.path.dirname(__file__), "trades_history_archive.json")
+                ]
+                backed_trades_dict = {}
+                for bf in backup_files:
+                    if os.path.exists(bf):
+                        try:
+                            with open(bf, "r", encoding="utf-8") as f:
+                                t_list = json.load(f)
+                                for t in t_list:
+                                    if t.get('id'):
+                                        backed_trades_dict[t['id']] = t
+                        except Exception as e_bf:
+                            print(f"[DB] Error loading backup file {bf}: {e_bf}")
+
                 for tr in backed_trades_dict.values():
                     sql_ins = """
                         INSERT OR IGNORE INTO trade_history (id, symbol, direction, entry_price, exit_price, quantity, margin_used, entry_time, exit_time, exit_reason, realized_pnl, realized_r, charges, trade_date, created_at)
@@ -162,6 +174,7 @@ class Database:
                         tr['exit_reason'], tr['realized_pnl'], tr['realized_r'], tr.get('charges', 0.0),
                         tr.get('trade_date', now_ist_date_str()), tr.get('created_at', now_ist_datetime_str())
                     ))
+                print(f"[DB] Restored {len(backed_trades_dict)} master records from persistent backup.")
 
             # Recalculate cumulative PnL from all trades to keep capital strictly synced
             cur.execute("SELECT COALESCE(SUM(realized_pnl), 0.0) FROM trade_history")
@@ -169,7 +182,7 @@ class Database:
             total_realized_pnl = sum_row[0] if not isinstance(sum_row, dict) else list(sum_row.values())[0]
             expected_capital = round(100000.0 + float(total_realized_pnl), 2)
             cur.execute("UPDATE settings SET capital = ? WHERE id = 1" if not self.is_postgres else "UPDATE settings SET capital = %s WHERE id = 1", (expected_capital,))
-            print(f"[DB] Verified persistent trade history: {len(backed_trades_dict)} master records ensured. Capital benchmarked to ₹{expected_capital:,.2f}.")
+            print(f"[DB] Verified persistent trade history. Capital benchmarked to ₹{expected_capital:,.2f}.")
         except Exception as ex:
             print(f"[DB] Error restoring trades backup: {ex}")
 
