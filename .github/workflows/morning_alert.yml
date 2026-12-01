@@ -1,0 +1,62 @@
+name: Daily 09:00 AM IST Morning Readiness Alert
+
+on:
+  schedule:
+    # 03:30 UTC = 09:00 AM IST (Monday - Friday)
+    - cron: '30 3 * * 1-5'
+  workflow_dispatch:
+
+jobs:
+  send-morning-alert:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Check Render Health & Send Morning Alert if Cloud Backend is Down
+        run: |
+          python -c "
+          import sys, urllib.request, ssl
+          sys.path.insert(0, 'backend')
+          from ist_time import now_ist, get_nse_holiday
+          from portfolio import portfolio
+          from telegram_alerts import telegram_service
+
+          # Check if Render cloud backend is awake and handling alerts itself
+          render_up = False
+          try:
+              ctx = ssl.create_default_context()
+              with urllib.request.urlopen('https://indian-stock-market-bot-1.onrender.com/api/status', context=ctx, timeout=8) as r:
+                  if r.status == 200:
+                      render_up = True
+          except Exception as e:
+              print('Render is down/suspended:', e)
+
+          if render_up:
+              print('Render backend is healthy; skipping GitHub Actions backup alert to avoid duplicates.')
+              sys.exit(0)
+
+          now_obj = now_ist()
+          today_date = now_obj.strftime('%Y-%m-%d')
+          holiday = get_nse_holiday(now_obj)
+
+          if holiday:
+              text = (
+                  f'🏖️ *NSE EXCHANGE HOLIDAY: {holiday.upper()}*\n\n'
+                  f'• The National Stock Exchange (NSE) is *CLOSED* today ({today_date}).\n'
+                  f'• Capital: *₹{portfolio.capital:,.2f}* safely held in 100% Cash (Zero Risk).\n'
+                  f'• The Velocity Compounder engine is resting (Zero Trades Today).\n'
+                  f'• Live execution resumes on the next trading session at 09:15 AM IST.'
+              )
+              ok = telegram_service.send_message(text)
+              print('Holiday alert sent:', ok)
+          else:
+              summary = portfolio.get_summary()
+              ok = telegram_service.notify_morning_readiness(summary)
+              print('Morning readiness alert sent:', ok)
+          "
