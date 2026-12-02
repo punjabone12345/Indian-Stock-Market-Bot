@@ -266,7 +266,7 @@ def send_morning_alert_now():
     summary = portfolio.get_summary()
     sent = telegram_service.notify_morning_readiness(summary)
     if sent:
-        last_morning_alert_date = now_ist_date_str()
+        mark_morning_alert_sent(now_ist_date_str())
         return {'status': 'success', 'message': '09:00 AM Morning Market Readiness alert sent to Telegram successfully!'}
     raise HTTPException(status_code=500, detail='Failed to deliver Telegram alert. Verify credentials.')
 

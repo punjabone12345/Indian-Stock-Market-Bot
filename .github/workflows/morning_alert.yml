@@ -18,7 +18,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Check Render Health & Send Morning Alert if Cloud Backend is Down
+      - name: Wake Render & Deliver Morning Readiness Alert
         run: |
           python -c "
           import sys, urllib.request, ssl
@@ -26,20 +26,6 @@ jobs:
           from ist_time import now_ist, get_nse_holiday
           from portfolio import portfolio
           from telegram_alerts import telegram_service
-
-          # Check if Render cloud backend is awake and handling alerts itself
-          render_up = False
-          try:
-              ctx = ssl.create_default_context()
-              with urllib.request.urlopen('https://indian-stock-market-bot-1.onrender.com/api/status', context=ctx, timeout=8) as r:
-                  if r.status == 200:
-                      render_up = True
-          except Exception as e:
-              print('Render is down/suspended:', e)
-
-          if render_up:
-              print('Render backend is healthy; skipping GitHub Actions backup alert to avoid duplicates.')
-              sys.exit(0)
 
           now_obj = now_ist()
           today_date = now_obj.strftime('%Y-%m-%d')
@@ -55,8 +41,29 @@ jobs:
               )
               ok = telegram_service.send_message(text)
               print('Holiday alert sent:', ok)
-          else:
+              sys.exit(0 if ok else 1)
+
+          # Try waking Render and triggering its live Neon Postgres morning alert
+          render_sent = False
+          try:
+              ctx = ssl.create_default_context()
+              req = urllib.request.Request(
+                  'https://indian-stock-market-bot-1.onrender.com/api/bot/send-morning-alert',
+                  data=b'',
+                  method='POST'
+              )
+              with urllib.request.urlopen(req, context=ctx, timeout=45) as r:
+                  if r.status == 200:
+                      print('Render woke up and sent live morning alert:', r.read().decode())
+                      render_sent = True
+          except Exception as e:
+              print('Render alert trigger failed/timed out:', e)
+
+          # Fallback: send directly from GitHub Actions if Render did not confirm delivery
+          if not render_sent:
               summary = portfolio.get_summary()
               ok = telegram_service.notify_morning_readiness(summary)
-              print('Morning readiness alert sent:', ok)
+              print('Fallback GitHub Actions morning readiness alert sent:', ok)
+              if not ok:
+                  sys.exit(1)
           "
