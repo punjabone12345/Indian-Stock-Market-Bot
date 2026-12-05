@@ -1,5 +1,8 @@
 import pandas as pd
 import numpy as np
+import time
+import urllib.request
+import ssl
 from datetime import datetime, timezone, timedelta
 try:
     from ist_time import now_ist, now_ist_str, now_ist_datetime_str, now_ist_date_str, to_ist_time_str, get_nse_holiday, is_trading_day
@@ -22,6 +25,24 @@ class TradeEngine:
         self.last_entered_candle_time = {}  # {symbol: candle_timestamp}
         self.daily_trade_date = None
         self.daily_trade_count = 0  # Pure Leader: max 1 trade per day
+        self._last_render_check_ts = 0.0
+        self._render_active_cache = False
+
+    def _is_render_primary_active(self) -> bool:
+        """If running locally on SQLite, yield trade execution to Render cloud when Render is healthy."""
+        if db.is_postgres:
+            return False
+        now_ts = time.time()
+        if (now_ts - self._last_render_check_ts) < 60.0:
+            return self._render_active_cache
+        self._last_render_check_ts = now_ts
+        try:
+            ctx = ssl.create_default_context()
+            with urllib.request.urlopen("https://indian-stock-market-bot-1.onrender.com/health", context=ctx, timeout=4) as r:
+                self._render_active_cache = (r.status == 200)
+        except Exception:
+            self._render_active_cache = False
+        return self._render_active_cache
 
     def calculate_stock_score_and_next_step(self, symbol: str, quote: dict, nifty_trend: int):
         cur_p = quote['price']
@@ -266,6 +287,10 @@ class TradeEngine:
 
         # 4. Pure Leader Execution: Sort by score descending and take the #1 highest-ranking stock
         if qualified_candidates and portfolio.bot_active and len(portfolio.positions) < portfolio.max_open_positions and self.daily_trade_count == 0:
+            if self._is_render_primary_active():
+                # Cloud Render instance is primary; local engine stays in standby to prevent duplicate trades/alerts
+                self.market_scores = scores
+                return scores
             qualified_candidates.sort(key=lambda x: x['score'], reverse=True)
             top_leader = qualified_candidates[0]
             leader_sym = top_leader['symbol']

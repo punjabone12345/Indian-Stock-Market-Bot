@@ -28,51 +28,72 @@ except ImportError:
     from backend.trade_engine import trade_engine, TOP_14_SYMBOLS
     from backend.telegram_alerts import telegram_service
 
-# Daily 9:00 AM Alert Tracker
+# Daily 9:00 AM Alert Tracker (DB-persisted so Render restarts/redeploys never fire duplicate or late alerts)
 _alert_tracker_file = os.path.join(os.path.dirname(__file__), ".last_morning_alert.txt")
-last_morning_alert_date = None
-if os.path.exists(_alert_tracker_file):
+last_morning_alert_date = db.get_last_morning_alert_date() or None
+if not last_morning_alert_date and os.path.exists(_alert_tracker_file):
     try:
         with open(_alert_tracker_file, "r", encoding="utf-8") as _f:
-            last_morning_alert_date = _f.read().strip()
+            last_morning_alert_date = _f.read().strip() or None
     except Exception:
         last_morning_alert_date = None
+
+def get_morning_alert_sent_date() -> str:
+    global last_morning_alert_date
+    db_date = db.get_last_morning_alert_date()
+    if db_date:
+        last_morning_alert_date = db_date
+    return last_morning_alert_date or ""
 
 def mark_morning_alert_sent(date_str: str):
     global last_morning_alert_date
     last_morning_alert_date = date_str
+    db.set_last_morning_alert_date(date_str)
     try:
         with open(_alert_tracker_file, "w", encoding="utf-8") as _f:
             _f.write(date_str)
     except Exception as ex:
-        print(f"[Telegram] Error saving alert tracker: {ex}")
+        print(f"[Telegram] Error saving alert tracker file: {ex}")
+
+def _is_render_cloud_healthy() -> bool:
+    """When running locally without Postgres, check if Render cloud is already handling alerts."""
+    try:
+        ctx = ssl.create_default_context()
+        with urllib.request.urlopen("https://indian-stock-market-bot-1.onrender.com/health", context=ctx, timeout=4) as r:
+            return r.status == 200
+    except Exception:
+        return False
 
 async def background_market_scanner():
-    global last_morning_alert_date
     print("[Engine] Velocity Compounder (Pure Leader 4.0R) Scanner initialized across 29 Mega-Caps.")
     while True:
         try:
-            # 1. Check & send 9:00 AM IST Morning Market Readiness Alert on trading days (or Holiday Alert)
+            # 1. Check & send 9:00 AM IST Morning Market Readiness Alert strictly within 09:00–09:30 AM IST
             now_obj = now_ist()
             holiday = get_nse_holiday(now_obj)
             is_weekday = (0 <= now_obj.weekday() <= 4)
             today_date = now_obj.strftime("%Y-%m-%d")
             time_mins = now_obj.hour * 60 + now_obj.minute
+            in_morning_window = (9 * 60 <= time_mins <= 9 * 60 + 30)
 
-            # If it's a weekday and time is on/after 09:00 AM IST (540 mins) and not yet sent today
-            if is_weekday and time_mins >= 9 * 60 and last_morning_alert_date != today_date:
-                if holiday:
+            if is_weekday and in_morning_window and get_morning_alert_sent_date() != today_date:
+                # If running locally (SQLite), skip if Render cloud is healthy to avoid duplicate alerts
+                if not db.is_postgres and await asyncio.to_thread(_is_render_cloud_healthy):
+                    mark_morning_alert_sent(today_date)
+                elif holiday:
                     try:
+                        summary = portfolio.get_summary()
+                        cap = summary.get('capital', 100000.0)
                         text = (
                             f"🏖️ *NSE EXCHANGE HOLIDAY: {holiday.upper()}*\n\n"
                             f"• The National Stock Exchange (NSE) is *CLOSED* today ({today_date}).\n"
-                            f"• Capital: *₹1,00,000* safely held in 100% Cash (Zero Risk).\n"
+                            f"• Capital: *₹{cap:,.2f}* safely held in 100% Cash (Zero Risk).\n"
                             f"• The Velocity Compounder engine is resting (Zero Trades Today).\n"
                             f"• Live execution resumes on the next trading session at 09:15 AM IST."
                         )
-                        telegram_service.send_message(text)
-                        mark_morning_alert_sent(today_date)
-                        print(f"[Telegram] Holiday alert delivered for {holiday} ({today_date}).")
+                        if telegram_service.send_message(text):
+                            mark_morning_alert_sent(today_date)
+                            print(f"[Telegram] Holiday alert delivered for {holiday} ({today_date}).")
                     except Exception as ex:
                         print(f"[Telegram] Error sending holiday alert: {ex}")
                 else:
@@ -260,13 +281,15 @@ def panic_square_off_all():
 
 # ----------------- MORNING 9:00 AM READINESS NOTIFICATION -----------------
 @app.post("/api/bot/send-morning-alert")
-def send_morning_alert_now():
-    """Trigger the 9:00 AM Market Readiness Alert immediately for verification."""
-    global last_morning_alert_date
+def send_morning_alert_now(force: bool = False):
+    """Idempotent 9:00 AM Market Readiness Alert (skips duplicate if already sent today unless force=true)."""
+    today_date = now_ist_date_str()
+    if not force and get_morning_alert_sent_date() == today_date:
+        return {'status': 'already_sent', 'message': f'Morning readiness alert already delivered for {today_date}.'}
     summary = portfolio.get_summary()
     sent = telegram_service.notify_morning_readiness(summary)
     if sent:
-        mark_morning_alert_sent(now_ist_date_str())
+        mark_morning_alert_sent(today_date)
         return {'status': 'success', 'message': '09:00 AM Morning Market Readiness alert sent to Telegram successfully!'}
     raise HTTPException(status_code=500, detail='Failed to deliver Telegram alert. Verify credentials.')
 

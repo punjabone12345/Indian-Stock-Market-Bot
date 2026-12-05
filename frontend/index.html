@@ -310,7 +310,7 @@
         <span class="text-[8px] sm:text-[9.5px] font-sans font-bold uppercase tracking-wider">AVAILABLE</span>
         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-2.5 h-2.5 sm:w-3 sm:h-3 text-slate-400"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"></path><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"></path></svg>
       </div>
-      <div class="text-[12.5px] sm:text-base md:text-lg font-black text-white tracking-tight mt-1 truncate tabular-nums" id="availMarginDisplay">₹96,396</div>
+      <div class="text-[12.5px] sm:text-base md:text-lg font-black text-white tracking-tight mt-1 truncate tabular-nums" id="availMarginDisplay">₹93,056</div>
       <span class="text-[7.5px] sm:text-[8px] text-slate-500 font-mono tracking-tight mt-0.5 truncate">Total Margin</span>
     </div>
 
@@ -331,7 +331,7 @@
         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-2.5 h-2.5 sm:w-3 sm:h-3 text-emeraldBull" id="pnlIcon"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline><polyline points="16 7 22 7 22 13"></polyline></svg>
       </div>
       <div class="text-[12.5px] sm:text-base md:text-lg font-black text-emeraldBull tracking-tight mt-1 truncate tabular-nums" id="netDayPnlDisplay">+₹0.00</div>
-      <div class="text-[7.5px] sm:text-[8.5px] font-bold text-emeraldBull/90 font-mono tracking-tight mt-0.5 truncate" id="netDayRDisplay">+0.00R (1R=₹6,210)</div>
+      <div class="text-[7.5px] sm:text-[8.5px] font-bold text-emeraldBull/90 font-mono tracking-tight mt-0.5 truncate" id="netDayRDisplay">+0.00R (1R=₹5,779)</div>
     </div>
   </div>
 
@@ -1292,7 +1292,8 @@ Trigger Condition:
       for (const url of candidates) {
         try {
           const ctrl = new AbortController();
-          const tid = setTimeout(() => ctrl.abort(), 2500);
+          const timeoutMs = url.includes('onrender.com') ? 10000 : 2000;
+          const tid = setTimeout(() => ctrl.abort(), timeoutMs);
           const r = await fetch(`${url}/health`, { signal: ctrl.signal, cache: 'no-store' });
           clearTimeout(tid);
           if (r.ok) {
@@ -1893,49 +1894,77 @@ Trigger Condition:
     let userState = {
       engineActive: true,
       tradingMode: 'PAPER',
-      capital: 96395.50,
-      riskPerTrade: 6210,
-      availableMargin: 96395.50,
+      capital: 93055.81,
+      riskPerTrade: 5778.77,
+      availableMargin: 93055.81,
       usedMargin: 0,
       netDayPnl: 0.00,
       netDayR: 0.00,
       positions: [],
       ledger: [
         {
-          date: "2026-11-25",
-          fullDate: "2026-11-25",
-          dayPnl: "-₹3,669.27 (-0.59R)",
+          date: "2026-12-01",
+          fullDate: "2026-12-01",
+          dayPnl: "-₹3,929.37 (-0.63R)",
           trades: [
             {
-              id: "pos_1732509615_HDFCBANK",
-              symbol: "HDFCBANK",
+              id: "bfcf76e9",
+              symbol: "TECHM",
               side: "BUY",
-              qty: 533,
-              entry: 844.00,
-              exit: 837.50,
-              sl: 837.65,
-              tp: 869.40,
-              entryTime: "10:00:15 IST",
-              exitTime: "13:05:42 IST",
-              time: "10:00:15 IST",
+              qty: 455,
+              entry: 921.00,
+              exit: 912.79,
+              sl: 912.79,
+              tp: 953.84,
+              entryTime: "10:00:04 IST",
+              exitTime: "12:00:31 IST",
+              time: "10:00:04 IST",
               exitReason: "Stop Loss Hit (Bracket Protection)",
-              pnl: "-₹3,669.27",
-              grossPnl: -3464.50,
-              charges: 204.77,
-              netPnl: -3669.27,
-              rMultiple: "-0.59R",
-              marginUsed: 89970.40,
-              turnover: 449852.00
+              pnl: "-₹3,929.37",
+              grossPnl: -3735.55,
+              charges: 193.82,
+              netPnl: -3929.37,
+              rMultiple: "-0.63R",
+              marginUsed: 83811.00,
+              turnover: 419055.00
+            }
+          ]
+        },
+        {
+          date: "2026-11-25",
+          fullDate: "2026-11-25",
+          dayPnl: "-₹3,014.82 (-0.49R)",
+          trades: [
+            {
+              id: "ef80add6",
+              symbol: "HDFCBANK",
+              side: "SELL",
+              qty: 533,
+              entry: 843.85,
+              exit: 849.12,
+              sl: 849.12,
+              tp: 822.77,
+              entryTime: "10:00:03 IST",
+              exitTime: "11:01:55 IST",
+              time: "10:00:03 IST",
+              exitReason: "Stop Loss Hit (Bracket Protection)",
+              pnl: "-₹3,014.82",
+              grossPnl: -2808.91,
+              charges: 205.91,
+              netPnl: -3014.82,
+              rMultiple: "-0.49R",
+              marginUsed: 89954.41,
+              turnover: 449772.05
             }
           ]
         }
       ]
     };
 
-    // Permanently preserve and hydrate audited historical ledger from local storage
+    // Permanently preserve and hydrate audited historical ledger from local storage (purge stale reconstructed record if present)
     try {
       const savedLedger = localStorage.getItem('indian_stock_bot_ledger_v1');
-      if (savedLedger) {
+      if (savedLedger && !savedLedger.includes('pos_1732509615_HDFCBANK')) {
         const parsed = deduplicateLedger(JSON.parse(savedLedger));
         if (parsed.length > 0) {
           userState.ledger = parsed;
@@ -2336,8 +2365,18 @@ Trigger Condition:
           }
         }
 
-        // Also sync closed trades from backend analytics
-        syncAnalyticsFromBackend();
+        // Sync closed trades from backend analytics when trade count changes or every 30s
+        const backendTradeCount = data.summary ? data.summary.total_trades : undefined;
+        const nowMs = Date.now();
+        if (
+          (backendTradeCount !== undefined && backendTradeCount !== window._lastSyncedTradeCount) ||
+          !window._lastAnalyticsSyncAt ||
+          (nowMs - window._lastAnalyticsSyncAt) > 30000
+        ) {
+          window._lastSyncedTradeCount = backendTradeCount;
+          window._lastAnalyticsSyncAt = nowMs;
+          syncAnalyticsFromBackend();
+        }
 
         // 4. Auto Square-off any open intraday positions before 3:00 PM IST
         const marketStatus = getMarketStatus();

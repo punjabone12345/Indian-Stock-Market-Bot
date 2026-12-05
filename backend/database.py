@@ -128,6 +128,15 @@ class Database:
         except Exception:
             pass
 
+        # Ensure last_morning_alert_date column exists in settings for persistent alert deduplication
+        try:
+            if self.is_postgres:
+                cur.execute("ALTER TABLE settings ADD COLUMN IF NOT EXISTS last_morning_alert_date TEXT DEFAULT ''")
+            else:
+                cur.execute("ALTER TABLE settings ADD COLUMN last_morning_alert_date TEXT DEFAULT ''")
+        except Exception:
+            pass
+
         # Clean up any duplicate reconstructed Nov 25 HDFCBANK record if the real trade exists,
         # and restore persistent trade history from backup JSON ONLY if database is empty
         try:
@@ -273,6 +282,33 @@ class Database:
             'target_rr': 4.0,
             'bot_active': True
         }
+
+    def get_last_morning_alert_date(self) -> str:
+        """Returns YYYY-MM-DD of the last morning readiness alert sent, persisted in DB."""
+        try:
+            conn = self.get_connection()
+            cur = conn.cursor(cursor_factory=RealDictCursor) if self.is_postgres else conn.cursor()
+            cur.execute("SELECT last_morning_alert_date FROM settings WHERE id = 1")
+            row = cur.fetchone()
+            conn.close()
+            if row:
+                d = dict(row)
+                return str(d.get('last_morning_alert_date') or '')
+        except Exception:
+            pass
+        return ''
+
+    def set_last_morning_alert_date(self, date_str: str):
+        """Persists YYYY-MM-DD of the last morning readiness alert in DB."""
+        try:
+            conn = self.get_connection()
+            cur = conn.cursor()
+            sql = "UPDATE settings SET last_morning_alert_date = ? WHERE id = 1" if not self.is_postgres else "UPDATE settings SET last_morning_alert_date = %s WHERE id = 1"
+            cur.execute(sql, (date_str,))
+            conn.commit()
+            conn.close()
+        except Exception as ex:
+            print(f"[DB] Error saving last_morning_alert_date: {ex}")
 
     def update_settings(self, updates: dict):
         current = self.get_settings()
