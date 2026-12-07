@@ -2,7 +2,8 @@ name: Daily 09:00 AM IST Morning Readiness Alert
 
 on:
   schedule:
-    # 03:30 UTC = 09:00 AM IST (Monday - Friday)
+    # Pre-wake Render around 08:50 AM IST and verify/send around 09:00 AM IST (Mon-Fri)
+    - cron: '20 3 * * 1-5'
     - cron: '30 3 * * 1-5'
   workflow_dispatch:
 
@@ -18,7 +19,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Wake Render & Deliver Morning Readiness Alert
+      - name: Pre-wake Render or Deliver Idempotent Morning Readiness Alert
         run: |
           python -c "
           import sys, urllib.request, ssl
@@ -29,9 +30,32 @@ jobs:
 
           now_obj = now_ist()
           today_date = now_obj.strftime('%Y-%m-%d')
+          time_mins = now_obj.hour * 60 + now_obj.minute
           holiday = get_nse_holiday(now_obj)
+          ctx = ssl.create_default_context()
+
+          # If triggered before 09:00 AM IST, just wake Render so its 09:00:00 AM loop fires on time
+          if time_mins < 9 * 60:
+              try:
+                  with urllib.request.urlopen('https://indian-stock-market-bot-1.onrender.com/health', context=ctx, timeout=45) as r:
+                      print('Pre-woke Render before 09:00 AM IST:', r.status)
+              except Exception as e:
+                  print('Pre-wake Render failed:', e)
+              sys.exit(0)
 
           if holiday:
+              # Let Render handle or send holiday alert once
+              try:
+                  req = urllib.request.Request(
+                      'https://indian-stock-market-bot-1.onrender.com/api/bot/send-morning-alert',
+                      data=b'',
+                      method='POST'
+                  )
+                  with urllib.request.urlopen(req, context=ctx, timeout=45) as r:
+                      print('Render holiday/morning response:', r.status, r.read().decode())
+                      sys.exit(0)
+              except Exception:
+                  pass
               text = (
                   f'🏖️ *NSE EXCHANGE HOLIDAY: {holiday.upper()}*\n\n'
                   f'• The National Stock Exchange (NSE) is *CLOSED* today ({today_date}).\n'
@@ -40,13 +64,12 @@ jobs:
                   f'• Live execution resumes on the next trading session at 09:15 AM IST.'
               )
               ok = telegram_service.send_message(text)
-              print('Holiday alert sent:', ok)
+              print('Fallback holiday alert sent:', ok)
               sys.exit(0 if ok else 1)
 
-          # Try waking Render and triggering its live Neon Postgres morning alert
-          render_sent = False
+          # At/after 09:00 AM IST: trigger idempotent Render endpoint (skips if already sent today)
+          render_handled = False
           try:
-              ctx = ssl.create_default_context()
               req = urllib.request.Request(
                   'https://indian-stock-market-bot-1.onrender.com/api/bot/send-morning-alert',
                   data=b'',
@@ -54,13 +77,13 @@ jobs:
               )
               with urllib.request.urlopen(req, context=ctx, timeout=45) as r:
                   if r.status == 200:
-                      print('Render woke up and sent live morning alert:', r.read().decode())
-                      render_sent = True
+                      print('Render response:', r.read().decode())
+                      render_handled = True
           except Exception as e:
               print('Render alert trigger failed/timed out:', e)
 
-          # Fallback: send directly from GitHub Actions if Render did not confirm delivery
-          if not render_sent:
+          # Fallback: send directly from GitHub Actions only if Render failed/suspended
+          if not render_handled:
               summary = portfolio.get_summary()
               ok = telegram_service.notify_morning_readiness(summary)
               print('Fallback GitHub Actions morning readiness alert sent:', ok)
