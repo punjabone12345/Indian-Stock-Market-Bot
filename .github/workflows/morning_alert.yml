@@ -43,6 +43,11 @@ jobs:
                   print('Pre-wake Render failed:', e)
               sys.exit(0)
 
+          # Never send a late '09:00 AM' alert if GitHub Actions queue was delayed past 10:30 AM IST
+          if time_mins > 10 * 60 + 30:
+              print(f'Skipping late GitHub Actions cron trigger at {now_obj.strftime("%H:%M IST")}.')
+              sys.exit(0)
+
           if holiday:
               # Let Render handle or send holiday alert once
               try:

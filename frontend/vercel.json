@@ -1,7 +1,13 @@
 {
+  "crons": [
+    {
+      "path": "/api/morning-alert",
+      "schedule": "30 3 * * 1-5"
+    }
+  ],
   "rewrites": [
     {
-      "source": "/(.*)",
+      "source": "/((?!api/).*)",
       "destination": "/index.html"
     }
   ]
